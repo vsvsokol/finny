@@ -23,8 +23,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from database import Database
 from models import (
     AccountLogin, Credentials, PasswordChange, Recovery, ConfirmPassword,
-    FriendshipAction, CreateProfile, SaveProfile, DeleteProfile, SafeId,
+    FriendshipAction, RankingPreference, CreateProfile, SaveProfile, DeleteProfile, SafeId,
 )
+
+from ranking import ranking, record_marks
 
 MAX_FRIENDSHIPS = 100
 
@@ -352,6 +354,22 @@ def create_app(settings: Settings | None = None):
             user = session(conn, request)
             return friend_list(conn, user["id"])
 
+    @app.get("/api/friends/ranking")
+    def get_ranking(request: Request):
+        with db.connect() as conn:
+            return ranking(conn, session(conn, request), now())
+
+    @app.put("/api/friends/ranking")
+    def set_ranking(data: RankingPreference, request: Request):
+        friend_write_limit(request)
+        with db.connect(write=True) as conn:
+            user = session(conn, request, csrf=True)
+            if data.enabled:
+                conn.execute("INSERT OR IGNORE INTO ranking_participants VALUES (?)", (user["id"],))
+            else:
+                conn.execute("DELETE FROM ranking_participants WHERE user_id=?", (user["id"],))
+            return ranking(conn, user, now())
+
     @app.post("/api/friends")
     def request_friend(data: AccountLogin, request: Request):
         friend_write_limit(request)
@@ -461,7 +479,7 @@ def create_app(settings: Settings | None = None):
             return envelope(profile_row(conn, user, profile_id))
 
     @app.post("/api/profiles", status_code=201)
-    def create_profile(data: CreateProfile, request: Request):
+    def create_profile(data: CreateProfile, request: Request, creditRanking: bool = False):
         profile_write_limit(request)
         with db.connect(write=True) as conn:
             user = session(conn, request, csrf=True)
@@ -475,8 +493,10 @@ def create_app(settings: Settings | None = None):
                 raise HTTPException(409, "profile_history_limit")
             cur = conn.execute("INSERT INTO profiles(user_id,revision,updated_at) VALUES (?,1,?)", (user["id"], now()))
             profile_id = cur.lastrowid
-            snapshot = canonical(data.snapshot.with_id(profile_id))
-            conn.execute("UPDATE profiles SET snapshot=? WHERE id=?", (snapshot, profile_id))
+            snapshot = data.snapshot.with_id(profile_id)
+            if creditRanking:
+                record_marks(conn, user["id"], {"periods": [], "ledger": [], "attempts": []}, snapshot, now())
+            conn.execute("UPDATE profiles SET snapshot=? WHERE id=?", (canonical(snapshot), profile_id))
             row = profile_row(conn, user, profile_id)
             store_history(conn, row)
             return record(conn, user, key, fingerprint, row)
@@ -500,6 +520,7 @@ def create_app(settings: Settings | None = None):
                 for name in ("ledger", "attempts", "uses"):
                     if updated[name][:len(old[name])] != old[name]:
                         raise HTTPException(409, "journal_not_append_only")
+                record_marks(conn, user["id"], old, updated, now())
             conn.execute("UPDATE profiles SET revision=revision+1,snapshot=?,updated_at=? WHERE id=?", (canonical(updated), now(), profile_id))
             row = profile_row(conn, user, profile_id)
             store_history(conn, row)

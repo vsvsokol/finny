@@ -41,6 +41,10 @@ class FriendshipAction(Model):
     action: Literal["accept", "decline", "cancel", "remove"]
 
 
+class RankingPreference(Model):
+    enabled: bool
+
+
 class Profile(Model):
     id: LocalId
     petName: str = Field(min_length=1, max_length=64)

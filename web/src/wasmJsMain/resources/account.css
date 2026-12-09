@@ -113,19 +113,8 @@
 .account-error:not(:empty)::before { content: '⚠ '; }
 .account-recovery { display: grid; gap: 16px; }
 
-.account-panel .friend-form { align-items: end; gap: 8px; }
 .friends-notice:empty { display: none; }
-.friends-list { display: grid; gap: 12px; margin-top: 16px; }
-.friend-rows { list-style: none; margin: 0; padding: 0; }
-.friend-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-block: 8px; }
-.friend-row + .friend-row { border-top: 1px solid rgb(56 44 146 / .24); }
-.friend-login { overflow-wrap: anywhere; min-width: 0; font-weight: 600; margin-right: auto; }
 .friend-controls { display: flex; flex-wrap: wrap; gap: 8px; }
-
-@media (min-width: 560px) {
-  #finny-account[data-view="friends"] { width: min(100% - 40px, 620px); }
-  .account-panel .friend-form { grid-template-columns: minmax(0, 1fr) auto; }
-}
 
 @media (min-width: 800px) {
   #finny-account { width: min(100% - 64px, 880px); }

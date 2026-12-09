@@ -45,6 +45,8 @@ internal class WebAccount {
     private var friendsError: String? = null
     private var friendsNotice: String? = null
     private var friendsUnavailable: String? = null
+    private var ranking: JsonObject? = null
+    private var rankingError = ""
     private val initial = cacheKey?.let { key -> BrowserStorage.get(key)?.let { cloudJson.decodeFromString<CloudState>(it) } } ?: CloudState()
     private val sync: CloudSync? = account?.let { owner ->
         CloudSync(owner.id, initial, { next ->
@@ -140,7 +142,20 @@ internal class WebAccount {
             } catch (failure: Throwable) {
                 friendsUnavailable = friendly(failure)
             }
+            refreshRanking()
             render()
+        }
+    }
+
+    private suspend fun refreshRanking() {
+        try {
+            ranking = api.request("GET", "/api/friends/ranking")
+            rankingError = ""
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Throwable) {
+            ranking = null
+            rankingError = friendly(failure)
         }
     }
 
@@ -154,6 +169,8 @@ internal class WebAccount {
             put("friends", friends ?: JsonNull)
             put("friendsError", friendsError ?: friendsUnavailable ?: "")
             put("friendsNotice", friendsNotice ?: "")
+            put("ranking", ranking ?: JsonNull)
+            put("rankingError", rankingError)
             put("fatal", localProblem.value ?: "")
             put("recoveryCode", recovery ?: "")
             put("firstVisit", firstVisit())
@@ -171,6 +188,8 @@ internal class WebAccount {
                 friendsVisible = true
                 friendsNotice = null
                 friendsError = null
+                ranking = null
+                rankingError = ""
                 if (account != null) refreshFriends()
                 return
             }
@@ -178,7 +197,7 @@ internal class WebAccount {
             "friends-refresh" -> { if (account != null) refreshFriends(); return }
         }
         if (busy) return
-        val friendAction = action == "friend-request" || action == "friend-change"
+        val friendAction = action in listOf("friend-request", "friend-change", "ranking-preference")
         error = null
         if (friendAction) {
             friendsError = null
@@ -207,6 +226,11 @@ internal class WebAccount {
             gate.withLock {
                 when (action) {
                     "friend-request", "friend-change" -> changeFriendship(action, raw)
+                    "ranking-preference" -> {
+                        ensureFriendsCsrf()
+                        ranking = api.request("PUT", "/api/friends/ranking", raw)
+                        rankingError = ""
+                    }
                     "import" -> {
                         val snapshots = GuestPersistence().read().profiles.map { cloudJson.encodeToJsonElement(it).jsonObject }
                         checkNotNull(sync).importGuest(snapshots)
@@ -251,11 +275,15 @@ internal class WebAccount {
         }
     }
 
-    private suspend fun changeFriendship(action: String, raw: String) {
+    private suspend fun ensureFriendsCsrf() {
         checkNotNull(account)
         if (api.csrf.isEmpty()) {
             api.csrf = api.request("GET", "/api/auth/me").getValue("csrfToken").jsonPrimitive.content
         }
+    }
+
+    private suspend fun changeFriendship(action: String, raw: String) {
+        ensureFriendsCsrf()
         val data = cloudJson.parseToJsonElement(raw).jsonObject
         val result = if (action == "friend-request") {
             api.request("POST", "/api/friends", raw)
@@ -279,6 +307,7 @@ internal class WebAccount {
             "cancel" -> "Запрос отменён."
             else -> "Друг удалён."
         }
+        refreshRanking()
     }
 
     private fun friendly(failure: Throwable): String {

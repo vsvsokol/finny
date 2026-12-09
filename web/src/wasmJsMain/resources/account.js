@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   let send, state = {}, opened = false, mode = 'login', dismissedFirst = false;
-  let contentKey = '', friendsKey = '', friendsList, friendLogin, returnFocus;
+  let contentKey = '', updateFriends, returnFocus;
 
   const dialog = document.createElement('dialog');
   dialog.id = 'finny-account';
@@ -30,6 +30,8 @@
   const art = element('div', 'account-art');
   art.append(mascot());
   const panel = element('div', 'account-panel');
+  const wordmark = element('div', 'finney-wordmark');
+  wordmark.append(mascot(), 'Финни');
   const title = document.createElement('h1');
   title.id = 'finny-account-title';
   title.tabIndex = -1;
@@ -40,7 +42,7 @@
   const footer = element('footer', 'account-footer');
   const close = button('К игре', closeAccount, true);
   footer.append(close);
-  panel.append(title, intro, error, content, footer);
+  panel.append(wordmark, title, intro, error, content, footer);
   layout.append(art, panel);
   dialog.append(layout);
   document.body.append(dialog);
@@ -240,76 +242,14 @@
       content.append(button(state.login ? 'Войти снова' : 'Войти', () => changeMode(state.login ? 'reauth' : 'login')));
       return;
     }
-    const form = element('form', 'friend-form');
-    friendLogin = field(form, 'Ник друга', 'login', 'text', 'off');
-    const submit = element('button', 'account-button');
-    submit.type = 'submit';
-    submit.textContent = 'Отправить запрос';
-    form.append(submit);
-    form.onsubmit = event => {
-      event.preventDefault();
-      if (!state.busy) action('friend-request', { login: friendLogin.value });
-    };
-    const notice = element('p', 'friends-notice');
-    notice.setAttribute('role', 'status');
-    friendsList = element('div', 'friends-list');
-    content.append(form, notice, friendsList);
-  }
-
-  function renderFriends() {
-    if (!friendsList || !content.contains(friendsList)) return;
-    const notice = content.querySelector('.friends-notice');
-    if (notice.textContent !== state.friendsNotice) {
-      notice.textContent = state.friendsNotice || '';
-      if (state.friendsNotice === 'Запрос отправлен.' || state.friendsNotice === 'Вы уже друзья.') friendLogin.value = '';
-    }
-    const key = JSON.stringify([state.friends, !!state.friendsError]);
-    if (key === friendsKey) return;
-    friendsKey = key;
-    const listHadFocus = friendsList.contains(document.activeElement);
-    friendsList.replaceChildren();
-    if (!state.friends) {
-      friendsList.append(state.friendsError
-        ? button('Обновить список', () => send('friends-refresh', ''), true)
-        : paragraph('Загружаем список…'));
-    } else {
-      const groups = [
-        ['incoming', 'Входящие запросы', [['Принять', 'accept'], ['Отклонить', 'decline']]],
-        ['outgoing', 'Отправленные запросы', [['Отменить запрос', 'cancel']]],
-        ['friend', 'Мои друзья', [['Удалить', 'remove']]]
-      ];
-      for (const [status, heading, actions] of groups) {
-        const rows = state.friends.filter(row => row.status === status);
-        if (!rows.length && status !== 'friend') continue;
-        const group = section(heading);
-        if (!rows.length) group.append(paragraph('Здесь появятся друзья, когда вы примете запрос.'));
-        else {
-          const list = element('ul', 'friend-rows');
-          for (const row of rows) {
-            const item = element('li', 'friend-row');
-            const login = element('span', 'friend-login');
-            login.textContent = row.login;
-            const controls = element('div', 'friend-controls');
-            for (const [label, name] of actions) {
-              const control = button(label, () => action('friend-change', { id: row.id, action: name }), name !== 'accept');
-              control.setAttribute('aria-label', `${label} · ${row.login}`);
-              controls.append(control);
-            }
-            item.append(login, controls);
-            list.append(item);
-          }
-          group.append(list);
-        }
-        friendsList.append(group);
-      }
-    }
-    if (listHadFocus) title.focus({ preventScroll: true });
+    updateFriends = globalThis.finnyFriends.mount(content, field, action, closeAccount);
   }
 
   function openAccount(view) {
     if (!send || opened || !canClose()) return;
     returnFocus = document.activeElement;
     mode = view;
+    if (view === 'friends') contentKey = '';
     opened = true;
     send(view === 'friends' ? 'friends-open' : 'account-open', '');
     render();
@@ -322,6 +262,7 @@
     const settings = state.login && mode === 'login' && !state.recoveryCode && !state.fatal;
     const social = mode === 'friends' && !state.recoveryCode && !state.fatal;
     dialog.dataset.view = social ? 'friends' : settings ? 'settings' : 'form';
+    dialog.dataset.ready = String(social && !!state.login && !state.needsLogin);
     const standalone = opened && !settings && !social;
     document.body.classList.toggle('account-screen', standalone);
     dialog.classList.toggle('account-standalone', standalone);
@@ -338,13 +279,16 @@
     const nextError = state.fatal || (social ? state.friendsError : state.error) || '';
     if (error.textContent !== nextError) error.textContent = nextError;
     footer.hidden = !!state.recoveryCode || !!state.fatal;
-    close.textContent = social || state.login ? 'К игре' : 'Играть без входа';
+    const friendsModal = social && !!state.login && !state.needsLogin;
+    close.textContent = friendsModal ? '×' : social || state.login ? 'К игре' : 'Играть без входа';
+    close.toggleAttribute('aria-label', friendsModal);
+    if (friendsModal) close.setAttribute('aria-label', 'Закрыть окно друзей');
 
-    const key = JSON.stringify([mode, state.login, state.recoveryCode, state.guestImport, state.conflicts, state.needsLogin, state.fatal]);
+    const key = JSON.stringify([mode, state.login, state.recoveryCode, social ? null : state.guestImport, social ? null : state.conflicts, state.needsLogin, state.fatal]);
     if (key !== contentKey) {
       const focusWasInContent = content.contains(document.activeElement);
       contentKey = key;
-      friendsKey = '';
+      updateFriends = undefined;
       content.replaceChildren();
       if (!state.fatal) {
         if (state.recoveryCode) recoveryView();
@@ -354,7 +298,7 @@
       }
       if (focusWasInContent) title.focus({ preventScroll: true });
     }
-    if (social) renderFriends();
+    if (social) updateFriends?.(state);
     panel.querySelectorAll('button,input').forEach(node => { node.disabled = !!state.busy; });
     if (opened && !dialog.open) {
       dialog.showModal();

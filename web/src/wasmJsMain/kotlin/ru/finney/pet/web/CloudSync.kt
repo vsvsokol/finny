@@ -26,6 +26,7 @@ internal data class LocalProfile(
     val generation: Long = 0, val dirty: Boolean = false,
     val mode: String = "append", val pending: PendingWrite? = null,
     val conflict: RemoteProfile? = null,
+    val creditRankingOnCreate: Boolean = false,
 )
 
 @Serializable
@@ -98,7 +99,8 @@ internal class CloudSync(
                 if (localOnly && old.serverId == null && old.pending == null) {
                     next?.let { old.copy(snapshot = it, dirty = false, conflict = null) }
                 } else old.copy(snapshot = next, dirty = true, generation = old.generation + 1,
-                    mode = if (id in replace || old.mode == "replace") "replace" else "append")
+                    mode = if (id in replace || old.mode == "replace") "replace" else "append",
+                    creditRankingOnCreate = (id !in previous || old.creditRankingOnCreate) && id !in replace)
             }
         }
         commit(state.copy(profiles = rows, nextId = maxOf(state.nextId, nextId)))
@@ -143,7 +145,11 @@ internal class CloudSync(
             return
         }
         val method = if (deleting) "DELETE" else if (row.serverId == null) "POST" else "PUT"
-        val path = if (row.serverId == null) "/api/profiles" else "/api/profiles/${row.serverId}"
+        val path = when {
+            row.serverId != null -> "/api/profiles/${row.serverId}"
+            row.creditRankingOnCreate && row.mode == "append" -> "/api/profiles?creditRanking=true"
+            else -> "/api/profiles"
+        }
         val body = buildJsonObject {
             if (row.serverId != null) put("expectedRevision", row.revision)
             if (!deleting) {
@@ -182,6 +188,7 @@ internal class CloudSync(
                     dirty = !snapshot.isDemo())
             } else current.copy(serverId = serverId, revision = revision, pending = null,
                 dirty = current.generation != pending.generation,
+                creditRankingOnCreate = false,
                 mode = if (current.generation == pending.generation) "append" else current.mode)
         }
     }

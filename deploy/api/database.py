@@ -52,6 +52,20 @@ CREATE INDEX IF NOT EXISTS friendships_sender ON friendships(sender_id);
 CREATE INDEX IF NOT EXISTS friendships_recipient ON friendships(recipient_id);
 """
 
+RANKING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ranking_participants (
+ user_id INTEGER PRIMARY KEY REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS ranking_marks (
+ user_id INTEGER NOT NULL REFERENCES users(id),
+ day TEXT NOT NULL,
+ action TEXT NOT NULL CHECK(action IN ('savings', 'plan', 'lesson')),
+ character TEXT NOT NULL,
+ PRIMARY KEY(user_id, day, action)
+);
+CREATE INDEX IF NOT EXISTS ranking_marks_day ON ranking_marks(day);
+"""
+
 
 class Database:
     def __init__(self, path: Path):
@@ -64,7 +78,7 @@ class Database:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1):
                 raise RuntimeError("Неизвестная версия базы; нужна совместимая версия API")
-            migration = SCHEMA + FRIENDS_SCHEMA if version == 0 else FRIENDS_SCHEMA
+            migration = (SCHEMA if version == 0 else "") + FRIENDS_SCHEMA + RANKING_SCHEMA
             for statement in migration.split(";"):
                 if statement.strip():
                     db.execute(statement)
